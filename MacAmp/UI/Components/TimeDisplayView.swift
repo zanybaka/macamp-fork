@@ -20,7 +20,7 @@ public class TimeDisplayView: WinampControlView {
     public var currentTime: TimeInterval = 0 {
         didSet {
             // Updated 10x/s while playing; only the change of a displayed second needs a redraw
-            if displayedSeconds(for: oldValue) != displayedSeconds(for: currentTime) {
+            if isPlaybackDisplayActive, displayedSeconds(for: oldValue) != displayedSeconds(for: currentTime) {
                 needsDisplay = true
             }
         }

@@ -43,17 +43,13 @@ public class PlaylistWindowView: WinampControlView {
         didSet { if oldValue != isBlinkVisible { invalidateMiniTime() } }
     }
     
-    /// The mini time display in the bottom bar is the only part that depends on time/status/blink.
+    // A separate backing layer keeps a one-second tick from updating the entire playlist texture.
+    let miniTime: WinampControlView = PlaylistClock(frame: .zero)
+
     private func invalidateMiniTime() {
-        guard !isShadeMode else {
-            needsDisplay = true
-            return
-        }
-        let botY = bounds.height - AppConstants.Playlist.Layout.bottomBarHeight
-        let origin = CGPoint(x: bounds.width - AppConstants.Playlist.Layout.miniTimeOffsetFromRight,
-                             y: botY + AppConstants.Playlist.Layout.miniTimeYOffsetFromBottom)
-        setNeedsDisplay(NSRect(x: origin.x - 1, y: origin.y - 1, width: 34, height: 9))
+        if miniTime.isPlaybackDisplayActive && !isShadeMode { miniTime.needsDisplay = true }
     }
+
     var scrollOffset: Int = 0
     var pendingScrollRows: CGFloat = 0
     var prefetchedRows: [Int] = []
@@ -103,6 +99,7 @@ public class PlaylistWindowView: WinampControlView {
     public init(playlist: PlaylistModel) {
         self.playlist = playlist
         super.init(frame: NSRect(x: 0, y: 0, width: AppConstants.Window.width, height: AppConstants.Window.height))
+        addSubview(miniTime)
         setupControls()
         nameControlsForVoiceOver()
         registerForDraggedTypes([.fileURL, LibraryActions.dragType])
@@ -237,6 +234,11 @@ public class PlaylistWindowView: WinampControlView {
         )
         
         let bottomY = bounds.height - Layout.bottomBarHeight
+        miniTime.isHidden = isShadeMode
+        miniTime.frame = NSRect(x: bounds.width - Layout.miniTimeOffsetFromRight,
+                                y: bottomY + Layout.miniTimeYOffsetFromBottom,
+                                width: AppConstants.TimeDisplay.MiniOffsets.secondOnesX + BitmapFont.charWidth,
+                                height: BitmapFont.charHeight)
         let btnY = bottomY + Layout.buttonYOffsetFromBottom
         let btnW = Layout.buttonWidth
         let btnH = Layout.buttonHeight
@@ -314,5 +316,18 @@ public class PlaylistWindowView: WinampControlView {
             (NSRect(x: grip.minX, y: bottomY, width: grip.width, height: max(0, grip.minY - bottomY)), "PNORMAL"),
             (grip, "PSIZE")
         ]
+    }
+}
+
+private final class PlaylistClock: WinampControlView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let playlist = superview as? PlaylistWindowView,
+              let context = NSGraphicsContext.current?.cgContext else { return }
+        context.interpolationQuality = .none
+        let time = Int(playlist.currentTime)
+        BitmapFont.drawMiniTime(minutes: time / 60, seconds: time % 60, status: playlist.status,
+                                isBlinkVisible: playlist.isBlinkVisible, in: context, at: .zero)
     }
 }

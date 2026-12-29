@@ -44,6 +44,7 @@ public class AudioEngine {
     let streamNode = AVAudioPlayerNode()
     let sourceMixer = AVAudioMixerNode()
     let eqNode = AVAudioUnitEQ(numberOfBands: 10)
+    var eqEnabled = true
     let timePitchNode = AVAudioUnitTimePitch()
     let reverbNode = AVAudioUnitReverb()
     let visMixer = AVAudioMixerNode()

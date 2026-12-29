@@ -67,15 +67,10 @@ public class VisualizerView: WinampControlView {
     /// (new amplitudes, bars or peaks still falling), so a steady or silent signal costs no drawing.
     public func update(from frame: VisualizerFrameBuffer) {
         let changed = frame.read(spectrum: &rawBands, waveform: &waveformStorage)
-        if mode != .off, !isRunning { isRunning = true; needsDisplay = true }
-        switch mode {
-        case .off:
-            return
-        case .oscilloscope:
-            if changed { needsDisplay = true }
-        case .spectrum:
-            if applyFalloff() || changed { needsDisplay = true }
-        }
+        guard mode != .off else { return }
+        let moved = mode == .spectrum && applyFalloff()
+        if isPlaybackDisplayActive && (!isRunning || moved || changed) { needsDisplay = true }
+        isRunning = true
     }
 
     /// Analysis frames since the last drawn one (Refresh rate below ~43 fps skips some): falloff covers them all,
@@ -138,6 +133,18 @@ public class VisualizerView: WinampControlView {
     /// The windowshade mini visualizer
     private var isCompact: Bool { bounds.height <= 8 }
 
+    // The canvas already contains the final pixels. Hand them to Core Animation directly at
+    // integral scales. Keep draw(_:) for offscreen rendering and fractional pixel alignment.
+    public override var wantsUpdateLayer: Bool {
+        guard window != nil, bounds.width > 0 else { return false }
+        let scale = convertToBacking(bounds).width / bounds.width
+        return scale >= 1 && scale == scale.rounded()
+    }
+
+    public override func updateLayer() {
+        layer?.contents = frameImage()
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.interpolationQuality = .none
@@ -145,14 +152,18 @@ public class VisualizerView: WinampControlView {
         // Stopped or off: transparent, so the skin's own picture of this area (MAIN.BMP) shows
         context.clear(bounds)
 
-        guard mode != .off else { return }
+        if let image = frameImage() { context.drawSkinImage(image, in: bounds) }
+    }
+
+    private func frameImage() -> CGImage? {
+        guard mode != .off else { return nil }
 
         usePalette(SkinManager.shared.currentSkin?.visualizerColors.colors ?? VisualizerColors.defaultColors())
         let width = Int(bounds.width), height = Int(bounds.height)
         if canvas?.width != width || canvas?.height != height {
             canvas = PixelCanvas(width: width, height: height)
         }
-        guard let canvas else { return }
+        guard let canvas else { return nil }
         canvas.clear()
 
         // Playing or paused: VISCOLOR 0 fills the area and VISCOLOR 1 dots it (odd rows, every other column), as in Winamp.
@@ -176,7 +187,7 @@ public class VisualizerView: WinampControlView {
             }
         }
 
-        if let image = canvas.image { context.drawSkinImage(image, in: bounds) }
+        return canvas.image
     }
 
     /// VISCOLOR 0...23 as pixels, worked out once per skin

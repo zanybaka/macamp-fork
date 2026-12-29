@@ -14,7 +14,7 @@ extension AudioEngine {
             band.bypass = false
         }
         eqNode.globalGain = 0.0
-        eqNode.bypass = false
+        updateEQBypass()
     }
 
     func setupDSP() {
@@ -153,16 +153,25 @@ extension AudioEngine {
 
     // MARK: - Equalizer
     public func setEqEnabled(_ enabled: Bool) {
-        eqNode.bypass = !enabled
+        eqEnabled = enabled
+        updateEQBypass()
+    }
+
+    private func updateEQBypass() {
+        // A flat parametric EQ is the identity, even with its button on.
+        let bypass = !eqEnabled || (eqNode.globalGain == 0 && eqNode.bands.allSatisfy { $0.gain == 0 })
+        if eqNode.bypass != bypass { eqNode.bypass = bypass }
     }
 
     public func setPreamp(gainDb: Float) {
         eqNode.globalGain = gainDb
+        updateEQBypass()
     }
 
     public func setEQBand(index: Int, gainDb: Float) {
         guard index >= 0, index < eqNode.bands.count else { return }
         eqNode.bands[index].gain = gainDb
+        updateEQBypass()
     }
 
     // MARK: - DSP Effects (Pitch, Rate, Reverb)

@@ -52,6 +52,77 @@ func interfaceTests() {
         assertEqual(VisualizerMode.off.next, .spectrum, "Off -> Spectrum")
     }
 
+    testGroup("Hidden playback controls keep their values and redraw on return") {
+        let main = MainWindowView()
+        let playlist = PlaylistWindowView(playlist: PlaylistModel())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 275, height: 232),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        playlist.frame.origin.y = 116
+        window.contentView?.addSubview(main)
+        window.contentView?.addSubview(playlist)
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        window.display()
+        let controls: [WinampControlView] = [main.timeDisplay, main.seekSlider, main.visualizer, playlist.miniTime]
+        for view in controls {
+            view.isPlaybackDisplayActive = false
+            view.layer?.displayIfNeeded()
+        }
+        main.timeDisplay.currentTime = 75
+        main.seekSlider.value = 0.71
+        main.visualizer.update(from: VisualizerFrameBuffer())
+        playlist.currentTime = 75
+        assertTrue(main.timeDisplay.currentTime == 75 && playlist.currentTime == 75 && main.seekSlider.value == 0.71,
+                   "Time and position stay current for accessibility")
+        for view in controls {
+            assertTrue(view.layer?.needsDisplay() == false, "No hidden redraw for \(type(of: view))")
+            view.isPlaybackDisplayActive = true
+            assertTrue(view.layer?.needsDisplay() == true, "Catch up on reveal for \(type(of: view))")
+        }
+    }
+
+    testGroup("Playlist clock follows the bottom bar") {
+        let pl = PlaylistWindowView(playlist: PlaylistModel())
+        let clock = pl.miniTime
+        pl.status = .playing
+        pl.setFrameSize(NSSize(width: 425, height: 290))
+        typealias Layout = AppConstants.Playlist.Layout
+        assertEqual(clock.frame.origin, NSPoint(x: pl.bounds.width - Layout.miniTimeOffsetFromRight,
+                                                y: pl.bounds.height - Layout.bottomBarHeight + Layout.miniTimeYOffsetFromBottom),
+                    "Clock aligned after resize")
+        assertTrue(clock.hitTest(clock.frame.origin) == nil, "Clicks go through to the playlist")
+        func pixels(_ direct: Bool) -> Data {
+            let ctx = CGContext(data: nil, width: 68, height: 18, bitsPerComponent: 8, bytesPerRow: 272,
+                                space: Skin.colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.translateBy(x: 2, y: 16)
+            ctx.scaleBy(x: 2, y: -2)
+            ctx.interpolationQuality = .none
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            if direct {
+                let t = Int(pl.currentTime)
+                BitmapFont.drawMiniTime(minutes: t / 60, seconds: t % 60, status: pl.status,
+                                        isBlinkVisible: pl.isBlinkVisible, in: ctx, at: .zero)
+            } else {
+                ctx.clip(to: clock.bounds)
+                clock.draw(clock.bounds)
+            }
+            return Data(bytes: ctx.data!, count: ctx.bytesPerRow * ctx.height)
+        }
+        for time in [0.0, 61.0, 6059.0] {
+            pl.currentTime = time
+            assertTrue(pixels(false) == pixels(true), "Same digits, including hundreds of minutes")
+        }
+        pl.status = .paused
+        pl.isBlinkVisible = false
+        assertTrue(pixels(false).allSatisfy { $0 == 0 }, "Blink leaves the background colon alone")
+        pl.isShadeMode = true
+        assertTrue(clock.isHidden, "Windowshade uses its own duration")
+        pl.isShadeMode = false
+        assertTrue(!clock.isHidden, "Clock returns in full mode")
+    }
+
     testGroup("Scrolling bitmap title matches direct glyph rendering") {
         let saved = PersistenceManager.shared.state
         defer { PersistenceManager.shared.state = saved }

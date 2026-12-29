@@ -76,6 +76,34 @@ func audioTests() {
         assertEqual(ICYStreamSession.cleanStreamTitle("Band - {Live}"), "Band - {Live}", "Braces that aren't JSON stay")
     }
 
+    testGroup("Flat EQ bypass preserves the user's switch and preamp") {
+        let engine = AudioEngine.shared
+        let enabled = engine.eqEnabled
+        let gain = engine.eqNode.globalGain
+        let bands = engine.eqNode.bands.map(\.gain)
+        defer {
+            engine.setPreamp(gainDb: gain)
+            for (i, db) in bands.enumerated() { engine.setEQBand(index: i, gainDb: db) }
+            engine.setEqEnabled(enabled)
+        }
+        engine.setEqEnabled(true)
+        for i in bands.indices { engine.setEQBand(index: i, gainDb: 0) }
+        engine.setPreamp(gainDb: 0)
+        assertTrue(engine.eqNode.bypass, "Neutral EQ bypassed")
+        engine.setPreamp(gainDb: -3)
+        assertTrue(!engine.eqNode.bypass, "Preamp alone is audible")
+        engine.setPreamp(gainDb: 0)
+        engine.setEQBand(index: 9, gainDb: 0.1)
+        assertTrue(!engine.eqNode.bypass, "Even a small band adjustment activates EQ")
+        engine.setEqEnabled(false)
+        engine.setEQBand(index: 9, gainDb: -3)
+        assertTrue(engine.eqNode.bypass, "Editing a disabled EQ leaves it off")
+        engine.setEqEnabled(true)
+        assertTrue(!engine.eqNode.bypass, "Turning the EQ back on restores its settings")
+        engine.setEQBand(index: 9, gainDb: 0)
+        assertTrue(engine.eqNode.bypass, "Returning to flat bypasses the unit again")
+    }
+
     // 4. AudioEngine DSP Effects Tests
     testGroup("AudioEngine DSP Effects (Pitch, Rate, Reverb)") {
         let engine = AudioEngine.shared

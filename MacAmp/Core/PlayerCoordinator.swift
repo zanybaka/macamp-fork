@@ -249,6 +249,10 @@ public class PlayerCoordinator: NSObject, NSWindowDelegate {
     public func updateActivityState() {
         guard let mainView else { return }
         let mainVisible = isWindowOnScreen(mainWindow)
+        mainView.timeDisplay.isPlaybackDisplayActive = mainVisible
+        mainView.seekSlider.isPlaybackDisplayActive = mainVisible
+        mainView.visualizer.isPlaybackDisplayActive = mainVisible
+        plView?.miniTime.isPlaybackDisplayActive = isWindowOnScreen(plWindow)
         let studioVisible = isWindowOnScreen(visualizerStudioWindow)
         visualizerStudioWindow?.studioView.setActivity(visible: studioVisible, playing: audioEngine.status == .playing)
         audioEngine.isAnalysisEnabled = (mainVisible && mainView.visualizer.mode != .off) || studioVisible

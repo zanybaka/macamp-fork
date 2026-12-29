@@ -620,6 +620,44 @@ func visualizerTests() {
         assertTrue(perFrame < 0.0002, "Studio feed costs under 0.2 ms a frame")
     }
 
+    testGroup("Layer-backed visualizer matches offscreen drawing") {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 275, height: 116),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let vis = VisualizerView(frame: NSRect(x: 0, y: 0, width: 76, height: 16))
+        window.contentView?.addSubview(vis)
+        vis.update(from: VisualizerFrameBuffer())
+        assertTrue(vis.wantsUpdateLayer, "Use direct layer contents at native scale")
+        for size in [CGSize(width: 76, height: 16), CGSize(width: 38, height: 5)] {
+            vis.setFrameSize(size)
+            for mode in [VisualizerMode.spectrum, .oscilloscope] {
+                vis.mode = mode
+                vis.spectrumAmplitudes = (0..<19).map { Float($0) / 19 }
+                vis.waveformPoints = (0..<76).map { sin(Float($0) / 3) }
+                vis.updateLayer()
+                guard let contents = vis.layer?.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else {
+                    assertTrue(false, "Layer contains a CGImage")
+                    return
+                }
+                let image = contents as! CGImage
+                assertEqual(image.width, Int(size.width), "One pixel per logical column")
+                let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                    bytesPerRow: image.width * 4, space: Skin.colorSpace,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                ctx.translateBy(x: 0, y: size.height)
+                ctx.scaleBy(x: 1, y: -1)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+                vis.draw(vis.bounds)
+                NSGraphicsContext.restoreGraphicsState()
+                let expected = Data(bytes: ctx.data!, count: ctx.bytesPerRow * ctx.height)
+                assertTrue(expected == image.dataProvider!.data! as Data, "Identical frame for \(mode) at \(size)")
+            }
+        }
+        vis.mode = .off
+        vis.updateLayer()
+        assertTrue(vis.layer?.contents == nil, "Off reveals the skin")
+    }
+
     testGroup("Main visualizer background: skin colours while playing, MAIN.BMP when stopped") {
         // SFCommandSkin.wsz draws a logo under the visualizer; Winamp covers it with VISCOLOR 0 and 1 during playback
         let vis = VisualizerView(frame: NSRect(x: 0, y: 0, width: 76, height: 16)) // a plain init() gives an empty frame

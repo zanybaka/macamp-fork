@@ -21,7 +21,33 @@ Each line gives elapsed seconds, process CPU milliseconds (user plus system), CP
 
 Keep the machine free of builds and other heavy workloads during measurement. Small differences in idle CPU and footprint can reflect scheduling or allocator noise.
 
-## Sample comparison with v0.23
+## Steady playback
+
+Run these separately, using a fresh trace path each time.
+
+```sh
+scripts/perf/run.sh --playback
+scripts/perf/run.sh --time-profiler "$PWD/build/playback.trace"
+```
+
+Both commands use the same playback-only workload. It allows four seconds for playback to settle, measures 25 seconds with the three windows visible, hides them, allows one second for the tap to detach, then measures another 15 seconds of audio. The runner checks playback progress, the analysis tap and the scrolling title. It leaves the EQ enabled with all gains at zero. The normal benchmark also covers idle, artwork, playlists and SQLite.
+
+Use the first command for CPU and memory figures. The second command records Instruments Time Profiler stacks with `xctrace`. Profiling itself changes the load. A trace can include local file paths and machine information, so keep it outside version control.
+
+### Playback changes relative to `96b6539`
+
+Apple M1 Pro, arm64 Release, Xcode 26.3. The same runner linked against each revision. Three fresh processes per revision ran in the order AB, BA, AB, with A denoting `96b6539`. Each cell gives the median and range without Instruments. Memory is the physical footprint at the end of each phase.
+
+| Phase | Before CPU (% of one core) | After CPU (% of one core) | Before MiB | After MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Visible | 3.796 (3.731–4.562) | 3.079 (2.924–4.353) | 32.33 (32.17–34.52) | 28.42 (28.36–28.58) |
+| Hidden | 1.735 (1.612–1.762) | 1.026 (0.948–1.173) | 34.27 (32.52–34.36) | 28.33 (28.21–28.42) |
+
+The hidden CPU and both memory ranges separated across these runs. With visible windows the CPU median fell by 19%, but one of the three pairs used more CPU. The EQ shortcut applies only with zero gain on every band and the preamp. These short runs do not establish savings with other EQ settings, plug-ins or long sessions.
+
+Separate Time Profiler recordings showed main-thread samples inside `CABackingStoreUpdate_` dropping from 119 to 17 in a 22-second visible interval and from 23 to zero in a 12-second hidden interval. These are sample counts, not frame counts. The playlist clock now draws into its own small layer. At integral scales the visualizer supplies its bitmap directly to Core Animation. Hidden playback controls keep updating their values and redraw on reveal.
+
+## Earlier comparison of `96b6539` with v0.23
 
 Apple M1 Pro, arm64 Release, Xcode 26.3. Each cell shows the median and range of three runs. The baseline uses commit `198b550`. After a change to artwork disposal, all three fork runs were repeated against the existing baseline. Small differences in playback can include changes in system load between runs.
 

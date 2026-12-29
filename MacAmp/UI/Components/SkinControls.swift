@@ -113,6 +113,11 @@ open class WinampControlView: NSView {
         needsDisplay = true
     }
     
+    /// Keep playback values current for accessibility while hidden. Catch up on the first visible frame.
+    var isPlaybackDisplayActive = true {
+        didSet { if isPlaybackDisplayActive && !oldValue { needsDisplay = true } }
+    }
+
     /// Winamp 2.95 gives some controls their own right-click menu (transport buttons, seek bar, time, title...)
     public var contextMenuProvider: (() -> NSMenu)?
     

@@ -68,8 +68,9 @@ func wait(_ seconds: Double) {
         window.orderFrontRegardless()
     }
     let engine = player.audioEngine
+    let playbackOnly = CommandLine.arguments.contains("--playback")
     wait(1)
-    report("idle") { wait(4) }
+    if !playbackOnly { report("idle") { wait(4) } }
     let track = TrackItem.entry(url: url, duration: 90)
     player.playlist.add(track: track)
     player.loadAndPlay(track: track)
@@ -77,15 +78,18 @@ func wait(_ seconds: Double) {
     player.updateActivityState()
     let time = engine.currentTime
     precondition(engine.isAnalysisTapInstalled && player.mainView.marquee.isScrollTimerRunning)
-    report("visible") { wait(12) }
-    precondition(engine.currentTime - time > 11 && engine.isAnalysisTapInstalled)
+    let visibleSeconds = playbackOnly ? 25.0 : 12.0
+    report("visible") { wait(visibleSeconds) }
+    precondition(engine.currentTime - time > visibleSeconds - 1 && engine.isAnalysisTapInstalled)
     windows.forEach { $0.orderOut(nil) }
     player.updateActivityState()
     wait(1)
     precondition(!engine.isAnalysisTapInstalled)
-    report("hidden") { wait(8) }
-    precondition(engine.currentTime - time > 20 && engine.status == .playing)
+    let hiddenSeconds = playbackOnly ? 15.0 : 8.0
+    report("hidden") { wait(hiddenSeconds) }
+    precondition(engine.currentTime - time > visibleSeconds + hiddenSeconds && engine.status == .playing)
     engine.stop()
+    if playbackOnly { return }
     wait(1)
     try autoreleasepool {
         let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3000, pixelsHigh: 3000, bitsPerSample: 8,

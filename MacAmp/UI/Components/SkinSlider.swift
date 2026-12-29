@@ -21,6 +21,7 @@ public class SkinSlider: WinampControlView {
                 self.value = clamped
                 return
             }
+            guard isPlaybackDisplayActive else { return }
             // Playback updates the seek bar 10x/s; skip redraws that wouldn't move the thumb by a point
             let range = maxValue - minValue
             let steps = Double(max(bounds.width, bounds.height))

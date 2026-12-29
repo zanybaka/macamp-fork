@@ -141,7 +141,6 @@ extension PlaylistWindowView {
         let durationStyle = NSMutableParagraphStyle()
         durationStyle.alignment = .right
         
-        // Time ticks only invalidate the mini time rect in the bottom bar: skip laying out track text then
         let rowsToDraw = dirtyRect.intersects(listRect) ? visibleRows : 0
         // Rows that came on screen (scrolling, resizing, tracks still arriving) have their tags read first
         let shown = [scrollOffset, visibleRows, playlist.tracks.count]
@@ -227,22 +226,6 @@ extension PlaylistWindowView {
                 x: bounds.width - Layout.runningTimeOffsetFromRight,
                 y: botY + Layout.runningTimeYOffsetFromBottom
             ))
-
-            // 6. Draw Mini Track Time in bottom bar
-            let mins = Int(currentTime) / 60
-            let secs = Int(currentTime) % 60
-            BitmapFont.drawMiniTime(
-                minutes: mins,
-                seconds: secs,
-                isNegative: false,
-                status: status,
-                isBlinkVisible: isBlinkVisible,
-                in: context,
-                at: CGPoint(
-                    x: bounds.width - Layout.miniTimeOffsetFromRight,
-                    y: botY + Layout.miniTimeYOffsetFromBottom
-                )
-            )
         }
     }
 }
