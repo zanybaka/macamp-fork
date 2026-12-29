@@ -133,6 +133,8 @@ public class VisualizerView: WinampControlView {
 
     // MARK: - Drawing
 
+    private var canvas: PixelCanvas?
+
     /// The windowshade mini visualizer
     private var isCompact: Bool { bounds.height <= 8 }
 
@@ -146,7 +148,12 @@ public class VisualizerView: WinampControlView {
         guard mode != .off else { return }
 
         usePalette(SkinManager.shared.currentSkin?.visualizerColors.colors ?? VisualizerColors.defaultColors())
-        var canvas = PixelCanvas(width: Int(bounds.width), height: Int(bounds.height))
+        let width = Int(bounds.width), height = Int(bounds.height)
+        if canvas?.width != width || canvas?.height != height {
+            canvas = PixelCanvas(width: width, height: height)
+        }
+        guard let canvas else { return }
+        canvas.clear()
 
         // Playing or paused: VISCOLOR 0 fills the area and VISCOLOR 1 dots it (odd rows, every other column), as in Winamp.
         // The windowshade strip has no dots.
@@ -161,11 +168,11 @@ public class VisualizerView: WinampControlView {
 
         if mode == .spectrum {
             if barLevels.contains(where: { $0 > 0.001 }) || peakHeights.contains(where: { $0 > 0.001 }) {
-                drawSpectrum(in: &canvas)
+                drawSpectrum(in: canvas)
             }
         } else if mode == .oscilloscope {
             if waveformStorage.contains(where: { abs($0) > 0.001 }) {
-                drawOscilloscope(in: &canvas)
+                drawOscilloscope(in: canvas)
             }
         }
 
@@ -185,7 +192,7 @@ public class VisualizerView: WinampControlView {
         }
     }
 
-    private func drawSpectrum(in canvas: inout PixelCanvas) {
+    private func drawSpectrum(in canvas: PixelCanvas) {
         let maxBarHeight: CGFloat = isCompact ? bounds.height : 16.0
 
         // Column layout: thick = 19 bars of 3 px (+1 gap); thin = one bar per pixel column.
@@ -228,7 +235,7 @@ public class VisualizerView: WinampControlView {
         }
     }
 
-    private func drawOscilloscope(in canvas: inout PixelCanvas) {
+    private func drawOscilloscope(in canvas: PixelCanvas) {
         typealias Scope = AppConstants.Visualizer.Scope
         let rows = canvas.height
         var last = 0
@@ -297,15 +304,28 @@ public class VisualizerView: WinampControlView {
 
 /// The small picture the visualizer fills in memory and draws in one go: as separate rectangles, up to 600 a frame, it was
 /// over a third of the main thread's work while playing
-private struct PixelCanvas {
+private final class PixelCanvas {
     let width: Int
     let height: Int
-    private var pixels: [UInt32]
+    private let bitmap: CGContext
+    private var pixels: UnsafeMutablePointer<UInt32>
 
-    init(width: Int, height: Int) {
-        self.width = max(0, width)
-        self.height = max(0, height)
-        pixels = [UInt32](repeating: 0, count: self.width * self.height)
+    init?(width: Int, height: Int) {
+        guard width > 0, height > 0,
+              let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: width * 4, space: Skin.colorSpace,
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = bitmap.data else { return nil }
+        self.width = width
+        self.height = height
+        self.bitmap = bitmap
+        pixels = data.assumingMemoryBound(to: UInt32.self)
+    }
+
+    func clear() {
+        // Detach any outstanding image snapshot before writing this frame.
+        bitmap.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        pixels = bitmap.data!.assumingMemoryBound(to: UInt32.self)
     }
 
     /// RGBA bytes in memory order
@@ -316,18 +336,13 @@ private struct PixelCanvas {
     }
 
     /// The part of the rectangle that lies on the canvas; the windowshade strip cuts its last bar
-    mutating func fill(x: Int, y: Int, width: Int, height: Int, _ color: UInt32) {
+    func fill(x: Int, y: Int, width: Int, height: Int, _ color: UInt32) {
         for row in max(0, y)..<max(0, y, min(self.height, y + height)) {
             for column in max(0, x)..<max(0, x, min(self.width, x + width)) { pixels[row * self.width + column] = color }
         }
     }
 
-    var image: CGImage? {
-        guard !pixels.isEmpty, let provider = CGDataProvider(data: pixels.withUnsafeBytes { Data($0) } as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: Skin.colorSpace,
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
-                       decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-    }
+    var image: CGImage? { bitmap.makeImage() }
 }
 
 /// Preferences ▸ Visualization ▸ Refresh rate: which analysis frames (~43 per second) get drawn. Draws on a schedule

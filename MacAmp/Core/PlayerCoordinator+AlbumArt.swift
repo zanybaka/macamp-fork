@@ -16,6 +16,7 @@ extension PlayerCoordinator {
         let window = albumArtWindow ?? makeAlbumArtWindow()
         albumArtWindow = window
         window.level = persistence.state.isAlwaysOnTop ? .floating : .normal
+        albumArtView?.needsDisplay = true
         window.makeKeyAndOrderFront(nil)
         persistence.state.isAlbumArtVisible = true
         persistence.scheduleSave()
@@ -25,13 +26,17 @@ extension PlayerCoordinator {
     func hideAlbumArtWindow() {
         saveAuxFrame(albumArtWindow, WindowID.albumArt.rawValue)
         albumArtWindow?.orderOut(nil)
+        albumArtView?.clearCover()
         persistence.state.isAlbumArtVisible = false
         persistence.scheduleSave()
     }
 
     /// Plug-in switched off in Preferences: the window goes and the menu item with it
     func setAlbumArtEnabled(_ enabled: Bool) {
-        if !enabled, albumArtWindow?.isVisible == true { hideAlbumArtWindow() }
+        if !enabled, let window = albumArtWindow {
+            hiddenByMinimize.removeAll { $0 === window }
+            hideAlbumArtWindow()
+        }
         persistence.state.albumArtEnabled = enabled
         persistence.scheduleSave()
     }
@@ -39,12 +44,8 @@ extension PlayerCoordinator {
     /// After a track loads: the new cover, read off the main thread; nothing while the window is closed
     func refreshAlbumArt() {
         guard let window = albumArtWindow, window.isVisible, let view = albumArtView else { return }
-        guard let url = playlist.currentTrack?.url else { view.image = nil; return }
-        Task { @MainActor in
-            let data = await AlbumArt.trackCover(for: url)
-            guard playlist.currentTrack?.url == url else { return } // another track started meanwhile
-            view.image = data.flatMap(NSImage.init(data:))
-        }
+        guard let url = playlist.currentTrack?.url else { view.clearCover(); return }
+        view.loadCover(for: url)
     }
 
     private var albumArtView: AlbumArtView? {
@@ -72,9 +73,20 @@ enum AlbumArt {
     static let folderNames = ["folder", "cover", "front", "album", "albumart", "albumartsmall"]
     static let imageExtensions = ["jpg", "jpeg", "png"]
 
-    /// The cover of any playlist entry, a plug-in's too
+    // Now Playing and the artwork window ask for the same cover on a track change.
+    @MainActor private static var pending: (url: URL, task: Task<Data?, Never>)?
+
+    @MainActor static func invalidate() { pending = nil }
+
     @MainActor static func trackCover(for url: URL) async -> Data? {
-        url.isPluginEntry ? await PlayerCoordinator.shared.generalPlugins.cover(for: url) : await imageData(for: url)
+        if let pending, pending.url == url { return await pending.task.value }
+        let task = Task {
+            url.isPluginEntry ? await PlayerCoordinator.shared.generalPlugins.cover(for: url) : await imageData(for: url)
+        }
+        pending = (url, task)
+        let data = await task.value
+        if pending?.task == task { pending = nil }
+        return data
     }
 
     /// The picture's bytes (an NSImage is made from them on the main thread)
@@ -108,9 +120,67 @@ enum AlbumArt {
 
 /// The cover fitted into the window on the skin's list background (GENEX), or "No album art"
 final class AlbumArtView: NSView {
-    var image: NSImage? { didSet { needsDisplay = true } }
+    private var request: Task<Void, Never>?
+    private var encoded: Data?
+    private(set) var image: NSImage? {
+        // Clearing a hidden window must not render the placeholder into its backing store.
+        didSet { if window?.isVisible == true { needsDisplay = true } }
+    }
+    private var decodedPixels = 0
+
+    func clearCover() {
+        request?.cancel()
+        request = nil
+        encoded = nil
+        image = nil
+        decodedPixels = 0
+    }
+
+    func loadCover(for url: URL) {
+        request?.cancel()
+        request = Task {
+            let data = await AlbumArt.trackCover(for: url)
+            guard !Task.isCancelled, PlayerCoordinator.shared.playlist.currentTrack?.url == url else { return }
+            setCover(data)
+        }
+    }
+
+    func setCover(_ data: Data?) {
+        encoded = data
+        decodedPixels = 0
+        image = nil
+        updateResolution()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
+    private func updateResolution() {
+        guard let encoded else { return }
+        let pixels = convertToBacking(bounds).size
+        let limit = max(1, Int(max(pixels.width, pixels.height).rounded(.up)))
+        guard limit > decodedPixels else { return }
+        // Round up to avoid decoding on every pixel of a live resize.
+        decodedPixels = ((limit + 255) / 256) * 256
+        // JPEG supports reduced-resolution decoding. Keep AppKit's lazy path for PNG and animated covers.
+        if encoded.starts(with: [0xff, 0xd8]), let source = CGImageSourceCreateWithData(encoded as CFData, nil),
+           CGImageSourceGetCount(source) == 1,
+           let cover = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+               kCGImageSourceCreateThumbnailFromImageAlways: true,
+               kCGImageSourceCreateThumbnailWithTransform: true,
+               kCGImageSourceThumbnailMaxPixelSize: decodedPixels
+           ] as CFDictionary) {
+            image = NSImage(cgImage: cover, size: .zero)
+        } else {
+            image = NSImage(data: encoded)
+            self.encoded = nil
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
+        updateResolution()
         let theme = GenexTheme.current
         theme.ns(.itemBackground).setFill()
         bounds.fill()

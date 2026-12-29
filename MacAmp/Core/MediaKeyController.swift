@@ -11,6 +11,7 @@ public final class MediaKeyController: NSObject {
     /// The current track's cover, or MacAmp's bolt if it has none; nil until it is read
     private var artwork: MPMediaItemArtwork?
     private var artworkURL: URL?
+    private var artworkRequest: Task<Void, Never>?
     /// The most macOS asks for; a scan of thousands of pixels isn't kept
     nonisolated static let artworkPixels = 768
 
@@ -88,6 +89,9 @@ public final class MediaKeyController: NSObject {
         default: center.playbackState = .stopped
         }
         guard let track = coord.playlist.currentTrack else {
+            artworkRequest?.cancel()
+            artworkURL = nil
+            artwork = nil
             center.nowPlayingInfo = nil
             return
         }
@@ -110,6 +114,7 @@ public final class MediaKeyController: NSObject {
 
     /// The playing track's tags were written: its cover may be another one
     func rereadArtwork() {
+        AlbumArt.invalidate()
         artworkURL = nil
         updateNowPlayingInfo()
     }
@@ -119,10 +124,12 @@ public final class MediaKeyController: NSObject {
         guard artworkURL != url else { return }
         artworkURL = url
         artwork = nil
-        Task { @MainActor in
+        artworkRequest?.cancel()
+        artworkRequest = Task { @MainActor in
             let data = await AlbumArt.trackCover(for: url)
+            guard !Task.isCancelled else { return }
             let cover = await Task.detached { data.flatMap(MediaKeyController.thumbnail) }.value
-            guard artworkURL == url else { return } // another track started meanwhile
+            guard !Task.isCancelled, artworkURL == url else { return } // another track started meanwhile
             // Not the app icon itself: a receiver colours its screen after the picture, and white text is lost on the icon's white
             artwork = (cover.map { NSImage(cgImage: $0, size: .zero) } ?? NSImage(named: "NO_COVER")).map(Self.makeArtwork)
             updateNowPlayingInfo()

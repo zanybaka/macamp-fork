@@ -1207,6 +1207,39 @@ func libraryTests() {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
+        // Incremental library updates and snapshot consistency
+        let changes = LibraryDatabase(url: dir.appendingPathComponent("changes.sqlite"))
+        let library = MediaLibrary(database: changes)
+        var index = MediaLibrary.ScanIndex()
+        let a = MediaLibraryItem(url: dir.appendingPathComponent("a.wav"), title: "A")
+        let b = MediaLibraryItem(url: dir.appendingPathComponent("b.wav"), title: "B")
+        var edited = a
+        edited.title = "Edited"
+        edited.modified = 12
+        library.merge([a, b, edited], using: &index)
+        assertEqual(library.items, [edited, b], "Last metadata wins within a batch")
+        library.remove([a.id])
+        library.finishSaving()
+        library.merge([a], using: &index)
+        assertEqual(library.items, [b, a], "Rebuild the row index after a removal during scanning")
+        func writeRows(_ items: [MediaLibraryItem]) {
+            assertTrue(changes.saveLibrary(items: items, folders: [], views: [], playlists: []), "Save ordered items")
+            assertEqual(changes.loadLibrary().items, items, "Round trip order, deleted rows and nullable modification times")
+        }
+        writeRows([a, b])
+        writeRows([b, edited])
+        writeRows([b, a])
+        writeRows([b])
+        var probeDB: OpaquePointer?
+        sqlite3_open(changes.url.path, &probeDB)
+        assertEqual(sqlite3_exec(probeDB, "UPDATE library_items SET title = 'External';", nil, nil, nil), SQLITE_OK, "Concurrent library edit")
+        writeRows([b])
+        let trigger = "CREATE TRIGGER reject_insert BEFORE INSERT ON library_items BEGIN SELECT RAISE(ABORT, 'unexpected rewrite'); END;"
+        assertEqual(sqlite3_exec(probeDB, trigger, nil, nil, nil), SQLITE_OK, "Install the unchanged-row check")
+        sqlite3_close(probeDB)
+        writeRows([b])
+        writeRows([])
+
         // 1. One-time import from legacy library.json (without deleting library.json)
         let legacyJSON = dir.appendingPathComponent("library.json")
         let dbURL = dir.appendingPathComponent("library.sqlite")

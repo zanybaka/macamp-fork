@@ -301,15 +301,42 @@ public final class LibraryDatabase: @unchecked Sendable {
 
     func waitForSaves() { saves.sync {} }
 
-    /// Replaces the whole library in one transaction: any failed row rolls everything back, so a save never loses data.
+    // Share the last committed array with MediaLibrary until it changes. Other connections invalidate it.
+    private var committed: (version: Int64, items: [MediaLibraryItem])?
+
+    private func scalar(_ sql: String) -> Int64? {
+        var result: Int64?
+        withStatement(sql) { if sqlite3_step($0) == SQLITE_ROW { result = sqlite3_column_int64($0, 0) } }
+        return result
+    }
+
+    /// Keep the entire snapshot atomic, including the order used by loadLibrary.
     @discardableResult
     public func saveLibrary(items: [MediaLibraryItem], folders: [URL], views: [LibraryView], playlists: [LibraryPlaylist]) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return transaction {
-            exec("DELETE FROM library_items;")
-            withStatement("INSERT OR REPLACE INTO library_items (id, url, title, artist, album, length, track_number, genre, year, comment, is_video, modified) VALUES (?,?,?,?,?,?,?,?,?,?,?,?);") { stmt in
-                for item in items {
+        var version: Int64?
+        let saved = transaction {
+            version = scalar("PRAGMA data_version;")
+            let previous = committed?.version == version ? committed?.items ?? [] : []
+            var aligned = true
+            // Match on position as well as ID so unchanged rows keep their indexes and reordered rows move.
+            exec("DELETE FROM library_items WHERE rowid < 1 OR rowid > \(items.count);")
+            withStatement("""
+                INSERT OR REPLACE INTO library_items
+                    (id, url, title, artist, album, length, track_number, genre, year, comment, is_video, modified, rowid)
+                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM library_items WHERE rowid = ?13 AND
+                    (id, url, title, artist, album, length, track_number, genre, year, comment, is_video, modified)
+                    IS (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                );
+                """) { stmt in
+                for (position, item) in items.enumerated() {
+                    // After a move, REPLACE may already have displaced a later row with the same ID.
+                    aligned = aligned && position < previous.count && previous[position].id.utf8.elementsEqual(item.id.utf8)
+                    if aligned, previous[position] == item { continue }
                     sqlite3_reset(stmt)
+                    sqlite3_bind_int64(stmt, 13, Int64(position + 1))
                     Self.bind(stmt, 1, item.id)
                     Self.bind(stmt, 2, Self.storageString(item.url))
                     Self.bind(stmt, 3, item.title)
@@ -371,7 +398,11 @@ public final class LibraryDatabase: @unchecked Sendable {
                     }
                 }
             }
+            // Duplicate IDs collapse to one row, so their input positions cannot be reused.
+            if scalar("SELECT COUNT(*) FROM library_items;") != Int64(items.count) { version = nil }
         }
+        committed = saved ? version.map { ($0, items) } : nil
+        return saved
     }
 
     // MARK: - SQLite Helpers

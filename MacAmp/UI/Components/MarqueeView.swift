@@ -152,6 +152,7 @@ public class MarqueeView: WinampControlView {
     private func measure() {
         let state = PersistenceManager.shared.state
         guard state.marqueeFontMode == .desktop else {
+            cachedWidthKey = nil
             cachedWidth = CGFloat(currentDisplayText.count) * AppConstants.Font.charWidth
             cachedLoopWidth = CGFloat(loopText.count) * AppConstants.Font.charWidth
             return
@@ -189,6 +190,50 @@ public class MarqueeView: WinampControlView {
         needsDisplay = true
     }
     
+    private struct Strip {
+        let sheet: CGImage
+        let density: Int
+        let text: String
+        let scale: CGFloat
+        let size: CGSize
+        let background: CGImage
+        let letters: CGImage
+    }
+    private var strip: Strip?
+
+    /// Keep the space pattern stationary even when a skin uses transparent letters.
+    private func drawStrip(_ text: String, width: CGFloat, in context: CGContext) -> Bool {
+        let device = context.convertToDeviceSpace(bounds)
+        let scale = device.width / bounds.width
+        guard scale >= 1, scale == scale.rounded(), context.ctm.b == 0, context.ctm.c == 0, abs(device.height - scale * bounds.height) < 0.001,
+              abs(device.minX.rounded() - device.minX) < 0.001, abs(device.minY.rounded() - device.minY) < 0.001,
+              (width + bounds.width) * bounds.height * scale * scale * 4 <= 512 * 1024,
+              let (sheet, density) = SkinManager.shared.sheetWithScale("TEXT") else { return false }
+        if strip?.sheet !== sheet || strip?.density != density || strip?.text != text ||
+            strip?.scale != scale || strip?.size != bounds.size {
+            func render(_ w: CGFloat, _ draw: (CGContext) -> Void) -> CGImage? {
+                guard let bitmap = CGContext(data: nil, width: Int(w * scale), height: Int(bounds.height * scale),
+                                             bitsPerComponent: 8, bytesPerRow: 0, space: Skin.colorSpace,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                bitmap.translateBy(x: 0, y: bounds.height * scale)
+                bitmap.scaleBy(x: scale, y: -scale)
+                bitmap.interpolationQuality = .none
+                draw(bitmap)
+                return bitmap.makeImage()
+            }
+            guard let bg = render(bounds.width, { BitmapFont.drawSpaceBackground(in: $0, width: bounds.width, height: bounds.height) }),
+                  let letters = render(width, { BitmapFont.draw(string: text, in: $0, at: .zero) }) else { return false }
+            strip = Strip(sheet: sheet, density: density, text: text, scale: scale, size: bounds.size, background: bg, letters: letters)
+        }
+        guard let strip else { return false }
+        context.drawSkinImage(strip.background, in: bounds)
+        context.drawSkinImage(strip.letters, in: CGRect(x: -scrollOffset, y: 0, width: width, height: bounds.height))
+        if width - scrollOffset < bounds.width {
+            context.drawSkinImage(strip.letters, in: CGRect(x: width - scrollOffset, y: 0, width: width, height: bounds.height))
+        }
+        return true
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.interpolationQuality = .none
@@ -196,15 +241,16 @@ public class MarqueeView: WinampControlView {
         // Clip to marquee bounds
         context.clip(to: bounds)
         
-        // 1. Fill entire marquee background with authentic space glyphs from TEXT.BMP.
-        // In Winamp/Webamp, the marquee always covers the background graphics/text on MAIN.BMP.
-        BitmapFont.drawSpaceBackground(in: context, width: bounds.width, height: bounds.height)
-        
         let state = PersistenceManager.shared.state
         // Long text scrolls as "title  ***  title"; text that fits shows alone
         let scrolls = currentTextWidth() > bounds.width
         let shown = scrolls ? loopText : currentDisplayText
-        let loopedX = loopWidth() - scrollOffset
+        let width = cachedLoopWidth
+        if scrolls, state.marqueeFontMode == .bitmap, temporaryMessage == nil,
+           drawStrip(shown, width: width, in: context) { return }
+        strip = nil
+        BitmapFont.drawSpaceBackground(in: context, width: bounds.width, height: bounds.height)
+        let loopedX = width - scrollOffset
         
         if state.marqueeFontMode == .desktop {
             let font = trueTypeFont()

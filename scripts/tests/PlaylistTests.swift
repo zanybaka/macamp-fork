@@ -289,6 +289,24 @@ func playlistTests() {
             assertTrue(Set(added.map(\.id)).subtracting([removedID]).isSubset(of: Set(played)), "Tracks added mid-pass are played")
         }
 
+        let inserted = PlaylistModel()
+        inserted.add(tracks: makeTracks(6, prefix: "initial"))
+        inserted.isShuffle = true
+        let first = inserted.currentTrack!.id
+        let second = inserted.next()!.id
+        inserted.insert(tracks: makeTracks(3, prefix: "extra"), at: 0)
+        assertEqual(inserted.currentTrack?.id, second, "Insertion keeps the current track")
+        assertEqual(inserted.previous()?.id, first, "Insertion keeps the shuffle history")
+        let pass = [first] + playThrough(inserted)
+        assertEqual(pass.count, 9, "Inserted rows play once")
+        assertEqual(Set(pass), Set(inserted.tracks.map(\.id)), "Insertion preserves all unplayed entries")
+        inserted.updateTrack(id: inserted.tracks[0].id, duration: 101)
+        let beforeMove = inserted.tracks[1].id
+        inserted.reverse()
+        inserted.updateTrack(id: beforeMove, duration: 102)
+        assertEqual(inserted.tracks[7].duration, 102, "Sequential metadata hint survives a reorder")
+        assertEqual(inserted.tracks[1].duration, 60, "Stale hint leaves the other row alone")
+
         // Sorting mid-pass must not change which tracks are still pending
         let pl = PlaylistModel()
         pl.add(tracks: makeTracks(9, prefix: "e"))
@@ -966,6 +984,15 @@ func playlistTests() {
         assertTrue(spinRunLoop(until: { opened.tracks.allSatisfy { $0.duration > 0 } }, timeout: 30), "Missing lengths are read in the background")
         assertEqual(opened.tracks.map(\.title), ["Listed", "No length", "shown"], "An untagged file keeps the title its playlist gave")
         assertEqual(opened.tracks[0].duration, 200, "A listed length isn't read again")
+
+        let moved = PlaylistModel()
+        let pending = TrackItem(url: wav, title: "Pending")
+        let known = TrackItem(url: wav, title: "Known", duration: 123)
+        moved.add(tracks: [pending, known])
+        moved.reverse()
+        assertTrue(spinRunLoop(until: { moved.tracks[1].duration > 0 }, timeout: 10), "Prefetch follows a moved row")
+        assertEqual(moved.tracks[0], known, "A stale row hint cannot overwrite another entry for the same file")
+        assertEqual(moved.tracks[1].id, pending.id, "The original row received its tags")
 
         let queued = PlaylistModel()
         queued.add(tracks: (0..<400).map { TrackItem(url: $0 == 390 || $0 == 100 ? wav : dir.appendingPathComponent("missing\($0).mp3"), title: "t\($0)") })

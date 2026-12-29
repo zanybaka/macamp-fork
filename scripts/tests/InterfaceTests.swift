@@ -52,6 +52,61 @@ func interfaceTests() {
         assertEqual(VisualizerMode.off.next, .spectrum, "Off -> Spectrum")
     }
 
+    testGroup("Scrolling bitmap title matches direct glyph rendering") {
+        let saved = PersistenceManager.shared.state
+        defer { PersistenceManager.shared.state = saved }
+        PersistenceManager.shared.state.marqueeFontMode = .bitmap
+        let view = MarqueeView()
+        view.isScrollingActive = false
+        func render(_ scale: Int, cached: Bool) -> Data {
+            let w = 152 * scale, h = 6 * scale
+            let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: Skin.colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.translateBy(x: 0, y: CGFloat(h))
+            ctx.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+            ctx.interpolationQuality = .none
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            if cached {
+                view.draw(view.bounds)
+            } else {
+                BitmapFont.drawSpaceBackground(in: ctx, width: view.bounds.width)
+                for x in [-view.scrollOffset, view.loopWidth() - view.scrollOffset] {
+                    BitmapFont.draw(string: view.loopText, in: ctx, at: CGPoint(x: x, y: 0))
+                }
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            return Data(bytes: ctx.data!, count: w * h * 4)
+        }
+        for scale in 1...4 {
+            for title in ["A long title scrolling through the player 12345", "Щука и ёжик проверяют бегущую строку 012345"] {
+                view.text = title
+                for x in [0, 2, 14, view.loopWidth() - 2] {
+                    view.scrollOffset = x
+                    assertTrue(render(scale, cached: true) == render(scale, cached: false), "Identical pixels at scale \(scale), offset \(x)")
+                }
+            }
+        }
+    }
+
+    testGroup("Artwork is sized to the window and released on close") {
+        let view = AlbumArtView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        let source = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2048, pixelsHigh: 1024, bitsPerSample: 8,
+                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                      bytesPerRow: 0, bitsPerPixel: 0)!
+        view.setCover(source.representation(using: .jpeg, properties: [:]))
+        let small = view.image?.size.width ?? 0
+        assertTrue(small > 0 && small < 2048, "Downsample a large cover")
+        view.setFrameSize(NSSize(width: 800, height: 800))
+        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: rep)
+        assertTrue((view.image?.size.width ?? 0) > small, "A larger window gets more pixels")
+        view.needsDisplay = false
+        view.clearCover()
+        assertTrue(view.image == nil, "Release the decoded cover")
+        assertTrue(!view.needsDisplay, "Clearing a hidden cover does not schedule another draw")
+    }
+
     testGroup("TrueType Title Fits the LCD") {
         let state = PersistenceManager.shared.state
         defer {

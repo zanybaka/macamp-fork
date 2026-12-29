@@ -55,7 +55,10 @@ public struct LibraryPlaylist: Codable, Identifiable, Equatable {
 public final class MediaLibrary: ObservableObject {
     public static let shared = MediaLibrary(database: .shared)
 
-    @Published public private(set) var items: [MediaLibraryItem] = []
+    @Published public private(set) var items: [MediaLibraryItem] = [] {
+        didSet { itemsRevision &+= 1 }
+    }
+    private var itemsRevision = 0
     @Published public private(set) var folders: [URL] = []
     @Published public var views: [LibraryView] = []
     @Published public var playlists: [LibraryPlaylist] = []
@@ -158,6 +161,7 @@ public final class MediaLibrary: ObservableObject {
         // Tags read before, from a file that hasn't changed since: not read again (a rescan of a NAS takes seconds)
         let known = Dictionary(items.compactMap { item in item.modified.map { (item.id, $0) } }, uniquingKeysWith: { a, _ in a })
         var found: Set<String> = []
+        var index = ScanIndex()
         for await files in MediaLibrary.audioFileBatches(in: folder) {
             // Off the main thread: standardizing a path asks the disk, and a NAS answers slowly
             let (ids, changed) = await Task.detached(priority: .utility) {
@@ -171,7 +175,7 @@ public final class MediaLibrary: ObservableObject {
             let read = changed.isEmpty ? [] : await MediaLibrary.readItems(changed)
             // Removed from the Library meanwhile (a NAS scan takes minutes): its tracks must not come back
             guard folders.contains(where: { folder.path == $0.path || Self.prefixes($0).contains { folder.path.hasPrefix($0) } }) else { break }
-            if !read.isEmpty { merge(read) }
+            if !read.isEmpty { merge(read, using: &index) }
             scannedCount += files.count
             if Date().timeIntervalSince(saved) > Self.scanSaveInterval { save(); saved = Date() }
         }
@@ -203,9 +207,27 @@ public final class MediaLibrary: ObservableObject {
     }
 
     /// Read tracks into the library unsorted (sorting 27,000 paths takes 0.7 s): known files get their new tags, new ones go last
-    private func merge(_ read: [MediaLibraryItem]) {
-        var fresh = Dictionary(read.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
-        items = items.map { fresh.removeValue(forKey: $0.id) ?? $0 } + fresh.values
+    struct ScanIndex {
+        var revision = -1
+        var rows: [String: Int] = [:]
+    }
+
+    func merge(_ read: [MediaLibraryItem], using index: inout ScanIndex) {
+        // Another scan or a user edit may have changed the rows during the last await.
+        if index.revision != itemsRevision {
+            index.rows = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        }
+        var next = items
+        for item in read {
+            if let row = index.rows[item.id] {
+                next[row] = item
+            } else {
+                index.rows[item.id] = next.count
+                next.append(item)
+            }
+        }
+        items = next
+        index.revision = itemsRevision
     }
 
     /// The folder's audio files in batches of `scanBatch`, each sent as soon as the walk has found it

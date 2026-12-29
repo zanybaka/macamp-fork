@@ -130,8 +130,7 @@ public class PlaylistModel: ObservableObject {
         if currentIndex == nil {
             currentIndex = 0
         }
-        syncShuffleOrder()
-        prefetchMetadata(for: [track.id])
+        addedRows((tracks.count - 1)..<tracks.count)
     }
     
     public func add(tracks newTracks: [TrackItem]) {
@@ -139,8 +138,7 @@ public class PlaylistModel: ObservableObject {
         if currentIndex == nil && !tracks.isEmpty {
             currentIndex = 0
         }
-        syncShuffleOrder()
-        prefetchMetadata(for: newTracks.map { $0.id })
+        addedRows((tracks.count - newTracks.count)..<tracks.count)
     }
     
     /// Inserts tracks before `index` (clamped; `tracks.count` = append), keeping the current track,
@@ -156,12 +154,27 @@ public class PlaylistModel: ObservableObject {
             currentIndex = position
         }
         selectedIndices = Set(position..<(position + newTracks.count))
-        syncShuffleOrder()
-        prefetchMetadata(for: newTracks.map { $0.id })
+        addedRows(position..<(position + newTracks.count))
+    }
+
+    private func addedRows(_ rows: Range<Int>) {
+        // Insertion leaves every existing shuffle ID in place. Only the unplayed tail gains entries.
+        if !shuffleOrder.isEmpty, shuffleOrder.count == tracks.count - rows.count {
+            for i in rows {
+                shuffleOrder.insert(tracks[i].id, at: Int.random(in: (shufflePosition + 1)...shuffleOrder.count))
+            }
+            alignShuffleToCurrent()
+        } else {
+            syncShuffleOrder()
+        }
+        enqueueMetadata(in: rows)
     }
     
+    private var nextMetadataRow = 0
+
     public func updateTrack(id: UUID, duration: TimeInterval? = nil, artist: String? = nil, title: String? = nil) {
-        guard let idx = tracks.firstIndex(where: { $0.id == id }) else { return }
+        guard let idx = index(of: PendingTrack(id: id, index: nextMetadataRow)) else { return }
+        nextMetadataRow = idx + 1
         updateTrack(at: idx, duration: duration, artist: artist, title: title)
     }
     
@@ -229,28 +242,51 @@ public class PlaylistModel: ObservableObject {
     
     public func setTrack(at index: Int, _ track: TrackItem) {
         guard index >= 0, index < tracks.count else { return }
+        let replaced = tracks[index].id != track.id
         tracks[index] = track
+        if replaced { syncShuffleOrder() }
     }
     
     /// Tracks waiting for their tags and length, read a few at a time in playlist order. (A task per added batch
     /// opened every folder of a dropped music share at once.)
-    private var prefetchQueue: ArraySlice<TrackItem> = []
+    private struct PendingTrack {
+        let id: UUID
+        let index: Int
+    }
+    private var prefetchQueue: ArraySlice<PendingTrack> = []
     private var prefetchReaders = 0
 
     public func prefetchMetadata(for ids: [UUID]) {
-        let ids = Set(ids)
-        // A plug-in's or a media server's entry has no file to read: its title would become a part of its address
-        prefetchQueue += tracks.filter { $0.duration <= 0 && ($0.url.isFileURL || MacAmpNetwork.isWeb($0.url)) && ids.contains($0.id) }
+        enqueueMetadata(in: tracks.indices, matching: Set(ids))
+    }
+
+    private func index(of job: PendingTrack) -> Int? {
+        // Sorting, removing or moving a row while its tags load can invalidate the hint.
+        if tracks.indices.contains(job.index), tracks[job.index].id == job.id { return job.index }
+        return tracks.firstIndex { $0.id == job.id }
+    }
+
+    private func enqueueMetadata(in rows: Range<Int>, matching ids: Set<UUID>? = nil) {
+        for i in rows {
+            let track = tracks[i]
+            guard track.duration <= 0, ids?.contains(track.id) != false,
+                  track.url.isFileURL || MacAmpNetwork.isWeb(track.url) else { continue }
+            prefetchQueue.append(PendingTrack(id: track.id, index: i))
+        }
         while prefetchReaders < AppConstants.Audio.metadataReaderLimit, prefetchReaders < prefetchQueue.count {
             prefetchReaders += 1
             Task { @MainActor [weak self] in
-                while let target = self?.prefetchQueue.popFirst() {
+                while let job = self?.prefetchQueue.popFirst() {
+                    // An empty ArraySlice still holds the entire backing allocation.
+                    if self?.prefetchQueue.isEmpty == true { self?.prefetchQueue = [] }
+                    guard let row = self?.index(of: job), let target = self?.tracks[row] else { continue }
                     if !target.url.isFileURL, MacAmpNetwork.isOffline { continue }
                     let resolved = await TrackItem.resolveMetadataAsync(from: target.url)
                     // Without tags the title is the file's name: the one a playlist or a station gave says more
                     let fileName = target.url.deletingPathExtension().lastPathComponent
                     let isNamed = target.title == fileName || resolved.title != TextEncoding.repairCyrillic(fileName)
-                    self?.updateTrack(id: target.id, duration: resolved.duration, artist: resolved.artist, title: isNamed ? resolved.title : nil)
+                    guard let current = self?.index(of: job), self?.tracks[current].url == target.url else { continue }
+                    self?.updateTrack(at: current, duration: resolved.duration, artist: resolved.artist, title: isNamed ? resolved.title : nil)
                 }
                 self?.prefetchReaders -= 1
             }
@@ -262,6 +298,7 @@ public class PlaylistModel: ObservableObject {
     public func prefetchFirst(_ rows: Range<Int>) {
         guard !prefetchQueue.isEmpty else { return }
         let ids = Set(tracks[rows.clamped(to: 0..<tracks.count)].lazy.filter { $0.duration <= 0 }.map(\.id))
+        guard !ids.isEmpty else { return }
         let shown = prefetchQueue.filter { ids.contains($0.id) }
         guard !shown.isEmpty else { return }
         prefetchQueue = ArraySlice(shown + prefetchQueue.filter { !ids.contains($0.id) })
