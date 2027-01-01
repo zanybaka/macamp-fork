@@ -2,6 +2,14 @@
 
 What changed in each version, newest first. The README shows only the latest.
 
+## 0.23.1 (fork)
+
+- RELEASE-001 distributes the optimized fork as a universal DMG and ZIP for macOS 14 and later.
+
+- The playlist clock and visualizer use less rendering work during playback. Hidden windows keep their controls up to date without drawing every tick.
+- A flat equalizer skips processing until you change a band or the preamp. Large playlists and incremental library saves also use less CPU. See the [benchmark results](scripts/perf/README.md).
+- Update checks follow this fork’s GitHub releases. Install future versions from the DMG.
+
 ## 0.23
 
 - **Audiobooks:** a new plug-in for your books. A book is a folder of audio files; each opens where you left it, at its own speed from 1.00x to 2.00x, with chapters, jumps, bookmarks, covers, a history and reading time ([guide](guide/plugins/audiobooks.md)).
