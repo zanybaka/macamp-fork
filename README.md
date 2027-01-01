@@ -135,6 +135,23 @@ Requires Xcode 26 and CMake 3.21 or later. The first build downloads and builds 
 scripts/build_ffmpeg_plugin.sh   # the optional FFmpeg plug-in
 ```
 
+### Publishing a fork release
+
+1. Bump both version fields in the Xcode project and run the tests. Push the release commit to
+   `perf/resource-usage` and build from a clean checkout of that remote commit. Tag the same
+   commit with `v` followed by the marketing version. The fork uses GitHub Releases for manual
+   updates. Leave the upstream publishing scripts and signing credentials out of this process.
+2. Build the universal Release app. Include the project and AppUpdater license files in
+   `Contents/Resources` before the final ad hoc signature. Check the app and embedded libraries
+   for both architectures and run `codesign --verify --deep --strict --all-architectures MacAmp.app`.
+3. Package that same app as `MacAmp.dmg` with an Applications link and as
+   `MacAmp-<version>.zip` with the app at the archive root. Run
+   `shasum -a 256 MacAmp-*.zip MacAmp.dmg > SHA256SUMS.txt` in a directory with only this release.
+4. Publish the three files on [the fork](https://github.com/zanybaka/macamp-fork/releases)
+   as the latest stable release for that tag. Download them without signing in. Check
+   `shasum -a 256 -c SHA256SUMS.txt`, mount the DMG, compare the two app bundles and launch
+   the downloaded app. Check that the update checker finds the new disk image.
+
 ## Credits
 
 Winamp is a trademark of its owners; MacAmp is an independent fan project and is not affiliated with them.
