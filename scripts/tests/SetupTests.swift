@@ -281,14 +281,16 @@ func setupTests() {
         assertTrue(!UpdateChecker.isNewer("0.8", than: "0.8") && !UpdateChecker.isNewer("0.8", than: "0.9") && !UpdateChecker.isNewer("0.8", than: "0.8.0"), "Same or older is not")
         func reply(_ link: String) -> Data {
             try! JSONSerialization.data(withJSONObject: ["tag_name": "v0.9", "body": "Fixes\r\nand more", "assets": [
-                ["browser_download_url": "https://github.com/alexrel/macamp/releases/download/v0.9/MacAmp-0.9.zip"],
+                ["browser_download_url": "https://github.com/zanybaka/macamp-fork/releases/download/v0.9/MacAmp-0.9.zip"],
                 ["browser_download_url": link]]])
         }
-        let release = UpdateChecker.parse(reply("https://github.com/alexrel/macamp/releases/download/v0.9/MacAmp-0.9.dmg"))
+        let release = UpdateChecker.parse(reply("https://github.com/zanybaka/macamp-fork/releases/download/v0.9/MacAmp-0.9.dmg"))
         assertEqual(release?.version, "0.9", "Version from the tag")
+        assertTrue(UpdateChecker.parse(reply("https://github.com/alexrel/macamp/releases/download/v0.9/MacAmp.dmg")) == nil,
+                   "Upstream releases must not replace the fork")
         assertEqual(release?.notes, "Fixes\nand more", "Release notes")
         assertEqual(release?.dmg.lastPathComponent, "MacAmp-0.9.dmg", "The disk image, not the zip")
-        assertTrue(UpdateChecker.parse(reply("https://example.com/alexrel/macamp/releases/download/v0.9/MacAmp-0.9.dmg")) == nil, "A file from elsewhere is not offered")
+        assertTrue(UpdateChecker.parse(reply("https://example.com/zanybaka/macamp-fork/releases/download/v0.9/MacAmp-0.9.dmg")) == nil, "A file from elsewhere is not offered")
         assertTrue(UpdateChecker.parse(Data("{\"message\":\"Not Found\"}".utf8)) == nil, "No release, no offer")
         let now = Date()
         assertTrue(UpdateChecker.isDue(last: nil, now: now) && UpdateChecker.isDue(last: now.addingTimeInterval(-90_000), now: now), "Never checked or a day ago: check")
@@ -336,7 +338,7 @@ func setupTests() {
             try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
             let info: [String: Any] = ["CFBundleIdentifier": "alexrel.MacAmp", "CFBundlePackageType": "APPL",
                                        "CFBundleShortVersionString": "0.12.2", "CFBundleVersion": "1202",
-                                       UpdateConfiguration.feedKey: "https://raw.githubusercontent.com/alexrel/macamp/updates/update.json",
+                                       UpdateConfiguration.feedKey: "https://raw.githubusercontent.com/zanybaka/macamp-fork/updates/update.json",
                                        UpdateConfiguration.publicKeyKey: key]
             try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
                 .write(to: app.appendingPathComponent("Contents/Info.plist"))
@@ -351,11 +353,14 @@ func setupTests() {
 
         // publish_update.sh writes update.json as the only file of the `updates` branch that Info.plist points at
         let plist = NSDictionary(contentsOfFile: "MacAmp/Info.plist")
-        assertEqual(plist?[UpdateConfiguration.feedKey] as? String, "https://raw.githubusercontent.com/alexrel/macamp/updates/update.json",
+        assertTrue(plist?[UpdateConfiguration.publicKeyKey] == nil, "The fork offers its DMG without upstream self-installation")
+        assertEqual(AppConstants.App.latestRelease.absoluteString, "https://api.github.com/repos/zanybaka/macamp-fork/releases/latest",
+                    "Version checks use this fork")
+        assertEqual(plist?[UpdateConfiguration.feedKey] as? String, "https://raw.githubusercontent.com/zanybaka/macamp-fork/updates/update.json",
                     "MacAmp reads updates from update.json on the updates branch")
         assertEqual(plist?[UpdateConfiguration.feedKey] as? String, AppConstants.App.updateFeed.absoluteString, "The feed also read through GitHub's API")
         assertEqual(AppConstants.App.updateFeedAPI.absoluteString,
-                    "https://api.github.com/repos/alexrel/macamp/contents/update.json?ref=updates", "The same file through GitHub's API")
+                    "https://api.github.com/repos/zanybaka/macamp-fork/contents/update.json?ref=updates", "The same file through GitHub's API")
         assertTrue(UpdateChecker.feedSession().configuration.tlsMaximumSupportedProtocolVersion == .TLSv12, "The feed is read over TLS 1.2: GitHub refuses the default handshake")
         let publish = Process()
         publish.executableURL = URL(fileURLWithPath: "scripts/publish_update.sh")

@@ -25,7 +25,7 @@ public enum AppConstants {
         public static let website = URL(string: "https://alexrel.com/macamp")!
         public static let pluginsPage = URL(string: "https://alexrel.com/macamp#plugins")!
         /// GitHub repository the releases come from (Setup ▸ Check for new versions)
-        public static let repository = "alexrel/macamp"
+        public static let repository = "zanybaka/macamp-fork"
         private static let githubAPI = "https://api.github.com/repos/\(repository)"
         public static let latestRelease = URL(string: "\(githubAPI)/releases/latest")!
         /// The signed update.json on the `updates` branch: AppUpdaterFeedURL in Info.plist, and the same file from GitHub's API

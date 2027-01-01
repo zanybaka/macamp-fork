@@ -1,19 +1,19 @@
-# MacAmp
+# MacAmp Fork
 
-[![Release](https://img.shields.io/github/v/release/alexrel/macamp?label=release&color=2a8a2a)](https://github.com/alexrel/macamp/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/alexrel/macamp/total?color=2a8a2a)](https://github.com/alexrel/macamp/releases)
+[![Release](https://img.shields.io/github/v/release/zanybaka/macamp-fork?label=release&color=2a8a2a)](https://github.com/zanybaka/macamp-fork/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/zanybaka/macamp-fork/total?color=2a8a2a)](https://github.com/zanybaka/macamp-fork/releases)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-555?logo=apple)
 ![Apple Silicon and Intel](https://img.shields.io/badge/Apple%20Silicon%20%26%20Intel-universal-555)
 ![Swift 5](https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> Winamp 2.95 for the Mac: the classic skinned player, pixel for pixel, in Swift with AppKit and SwiftUI.
+> This unofficial fork of [MacAmp 0.23](https://github.com/alexrel/macamp/tree/v0.23) focuses on playback CPU and memory use. It shares the original app’s settings and library. Quit the original before opening the fork.
 
 MacAmp is the simple, familiar Winamp on macOS. It starts fast, plays your music and stays out of the way:
 the same windows, skins, menus, Preferences, dialogs and hotkeys as Winamp 2.95, and almost no CPU while idle
 (paused ≈ 0.01%, playing with the visualizer ≈ 2–3% on an M1). Modern things live under the hood.
 
-**Download:** [latest release](https://github.com/alexrel/macamp/releases/latest) (DMG, Apple Silicon and Intel,
+**Download:** [latest release](https://github.com/zanybaka/macamp-fork/releases/latest) (DMG, Apple Silicon and Intel,
 macOS 14 Sonoma or later).
 
 <p align="center"><img src=".github/readme/skins.webp" width="820" alt="MacAmp main window, equalizer and playlist docked together, fanned out in different classic skins"></p>
@@ -68,17 +68,11 @@ work while the music plays.
 
 ## What's new
 
-### 0.23
+### 0.23.1
 
-- **Audiobooks:** a new plug-in for your books. A book is a folder of audio files; each opens where you left it, at its own speed from 1.00x to 2.00x, with chapters, jumps, bookmarks, covers, a history and reading time ([guide](guide/plugins/audiobooks.md)).
-- **Big libraries and network drives:** a playlist of thousands of songs on a NAS opens at once, and adding, sorting, saving and scanning no longer freeze the player or make the sound stutter.
-- **Playlist:** relative paths reach any file on the same volume (`../`), and more playlists written by Windows programs are read. A list that can't be read leaves yours as it was, and after you remove the playing track the one that followed it plays next.
-- **Visualizer:** the spectrum's levels and bands are worked out as in Winamp 2.95, so the bass no longer covers the rest.
-- **App icon:** Liquid Glass on macOS 26: Light, Dark, Clear and Tinted (#42, thanks @juanra).
-- **Check for updates:** GitHub's address for updates often answers 429 since December 25, so MacAmp asks another one first. 0.13–0.22 may need this version downloaded by hand.
-- **Plug-ins:** Audiobooks 1.0, new, needs MacAmp 0.23. Listening Stats 1.2 can leave a folder out, such as your audiobooks.
-- **Plug-in Developer Kit:** `window.rows`: a second line, pictures, bars to drag and buttons in a window's lines; `player.speed` and `enqueue.files`.
-- **Fixes:** a double-click on the song title opens File info for the song that plays, not the one highlighted in the playlist; WavPack and TTA files play with the FFmpeg plug-in, and Disk Writer writes plug-in formats; Stop with fadeout fades; HLS stations and playlists from the web open as they should; saving tags keeps the ones the editor doesn't show; keys work on German and French keyboards.
+- The playlist clock and visualizer use less rendering work during playback. Hidden windows keep their controls up to date without drawing every tick.
+- A flat equalizer skips processing until you change a band or the preamp. Large playlists and incremental library saves also use less CPU. See the [benchmark results](scripts/perf/README.md).
+- Update checks follow this fork’s GitHub releases. Install future versions from the DMG.
 
 Earlier versions: [CHANGELOG.md](CHANGELOG.md).
 
@@ -100,18 +94,9 @@ MacAmp is not signed with an Apple Developer ID, so macOS can't verify it on fir
 2. Launch MacAmp. When macOS says it can't verify the developer, open **System Settings ▸ Privacy &
    Security** and click **Open Anyway**.
 
-   Or remove the quarantine flag in Terminal:
-
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/MacAmp.app
-   ```
-
-Or with Homebrew, from a small tap of its own (the first launch still needs Open Anyway):
-
-```bash
-brew trust --cask alexrel/tap/macamp
-brew install --cask alexrel/tap/macamp
-```
+The Homebrew cask from alexrel installs the upstream version. To keep the fork, download its
+[GitHub releases](https://github.com/zanybaka/macamp-fork/releases/latest). The publishing scripts
+in `scripts/publish_*.sh` target the upstream project and its signing setup.
 
 Why the document icon chooser works: Finder takes document icons from the app bundle, so MacAmp swaps
 the icon inside `MacAmp.app` and re-signs itself with a local (ad-hoc) signature. That is only possible
@@ -145,7 +130,7 @@ Requires Xcode 26 and CMake 3.21 or later. The first build downloads and builds 
 ```bash
 ./build.sh            # Debug build
 ./build.sh run        # build and run the player
-./build.sh dmg        # Release build (Apple Silicon + Intel) packed into build/MacAmp-<version>.dmg
+./build.sh dmg        # Release build (Apple Silicon + Intel) packed into build/MacAmp.dmg
 ./build.sh test       # run the test suite
 scripts/build_ffmpeg_plugin.sh   # the optional FFmpeg plug-in
 ```
